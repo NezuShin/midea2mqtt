@@ -1,0 +1,11 @@
+apk_extract/
+*.apk
+*.zip
+.env
+.midea-session.json
+.midea-lan.json
+data/.midea-lan.json
+data/config.json
+node_modules/
+dist/
+logs/

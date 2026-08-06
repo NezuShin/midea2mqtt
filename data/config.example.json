@@ -1,0 +1,24 @@
+{
+  // Credentials for the account. Works with MSmartHome / SmartHome app.
+  "account": {
+    "email": "you@example.com",
+    "password": "secret",
+    // Should accept: RU, EU, US
+    "country": "US",
+    // false = never call Midea cloud; use LAN cache only
+    "connectCloud": true
+  },
+  "mqtt": {
+    "host": "127.0.0.1",
+    "port": 1883,
+    "username": "",
+    "password": "",
+    "topicPrefix": "midea2mqtt",
+    "retain": true
+  },
+  // Status query interval in milliseconds. 0 means disabled.
+  "cloudQueryInterval": 60000,
+  "localQueryInterval": 60000,
+  // Log retention days under ./logs. 0 = do not write log files.
+  "storLogDays": 30
+}
