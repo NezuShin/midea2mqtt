@@ -1165,11 +1165,9 @@ async function queryWorkStatus(
   const style = opts.style || 'encrypted';
   const log: LogFn = opts.log || (() => {});
 
-  // After handshake the robot often pushes an unsolicited info frame (e.g. NS-HOME)
-  // before answering queries. Drain it first so the first status query is clean.
-  const early = await drainUnsolicited(session.socket, session.security, 300, log);
-  if (early) return early;
-
+  // Do NOT idle-wait after auth: this robot closes TCP within ~300ms if no
+  // request is sent. Query immediately; retry on the same session if the first
+  // reply is a non-status frame.
   let lastReplies: Buffer[] = [];
   for (let attempt = 0; attempt < 3; attempt++) {
     if (session.socket.destroyed) {
@@ -1180,9 +1178,16 @@ async function queryWorkStatus(
     const status = pickWorkStatus(lastReplies);
     if (status) return status;
 
-    // Status may arrive as a trailing push after a non-status reply.
-    const trailing = await drainUnsolicited(session.socket, session.security, 400, log);
-    if (trailing) return trailing;
+    // Short follow-up only — status sometimes trails the non-status reply.
+    try {
+      const trailing = await drainUnsolicited(session.socket, session.security, 200, log);
+      if (trailing) return trailing;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // Socket died after a useless frame — caller should open a fresh session.
+      if (message.includes('closed')) throw err;
+      log('trailing drain:', message);
+    }
 
     if (session.socket.destroyed) {
       throw new Error('TCP connection closed');
