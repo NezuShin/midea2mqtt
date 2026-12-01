@@ -24,16 +24,34 @@ export interface MqttConfig {
   retain: boolean;
 }
 
+export interface WebConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+}
+
+export interface CloudMapConfig {
+  mapServerUrl?: string;
+  sn8?: string;
+  mapEndpoint?: string;
+  trackEndpoint?: string;
+  partitionEndpoint?: string;
+  mapId?: number;
+}
+
 export interface AppPaths {
   root: string;
   config: string;
   lanState: string;
   logs: string;
+  maps: string;
 }
 
 export interface AppConfig {
   account: AccountConfig;
   mqtt: MqttConfig;
+  web: WebConfig;
+  cloudMap?: CloudMapConfig;
   cloudQueryInterval: number;
   localQueryInterval: number;
   storLogDays: number;
@@ -63,6 +81,8 @@ export function loadConfig(configPath: string = DEFAULT_CONFIG_PATH): AppConfig 
   const parsed = JSON5.parse(raw) as Partial<AppConfig> & {
     account?: Partial<AccountConfig>;
     mqtt?: Partial<MqttConfig>;
+    web?: Partial<WebConfig>;
+    cloudMap?: Partial<CloudMapConfig>;
   };
 
   if (!parsed.mqtt?.host) {
@@ -94,6 +114,30 @@ export function loadConfig(configPath: string = DEFAULT_CONFIG_PATH): AppConfig 
       topicPrefix: String(parsed.mqtt.topicPrefix ?? 'midea2mqtt'),
       retain: parsed.mqtt.retain !== false,
     },
+    web: {
+      enabled: parsed.web?.enabled !== false,
+      host: parsed.web?.host ? String(parsed.web.host).trim() : '127.0.0.1',
+      port: parsed.web?.port === undefined ? 8080 : Number(parsed.web.port),
+    },
+    cloudMap: parsed.cloudMap
+      ? {
+          mapServerUrl: parsed.cloudMap.mapServerUrl
+            ? String(parsed.cloudMap.mapServerUrl).trim()
+            : undefined,
+          sn8: parsed.cloudMap.sn8 ? String(parsed.cloudMap.sn8).trim() : undefined,
+          mapEndpoint: parsed.cloudMap.mapEndpoint
+            ? String(parsed.cloudMap.mapEndpoint).trim()
+            : undefined,
+          trackEndpoint: parsed.cloudMap.trackEndpoint
+            ? String(parsed.cloudMap.trackEndpoint).trim()
+            : undefined,
+          partitionEndpoint: parsed.cloudMap.partitionEndpoint
+            ? String(parsed.cloudMap.partitionEndpoint).trim()
+            : undefined,
+          mapId:
+            parsed.cloudMap.mapId === undefined ? undefined : Number(parsed.cloudMap.mapId),
+        }
+      : undefined,
     cloudQueryInterval:
       parsed.cloudQueryInterval === undefined ? 60000 : Number(parsed.cloudQueryInterval),
     localQueryInterval:
@@ -104,6 +148,7 @@ export function loadConfig(configPath: string = DEFAULT_CONFIG_PATH): AppConfig 
       config: configPath,
       lanState: ensureLanStatePath(),
       logs: path.join(ROOT, 'logs'),
+      maps: path.join(ROOT, 'data', 'maps'),
     },
   };
 }

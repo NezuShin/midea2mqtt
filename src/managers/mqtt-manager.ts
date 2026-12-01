@@ -56,6 +56,11 @@ export class MqttManager {
     const subscriptions = [
       `${p}/bridge/command/request-devices`,
       `${p}/device/+/status/query`,
+      `${p}/device/+/settings/query`,
+      `${p}/device/+/settings/set`,
+      `${p}/device/+/borders/query`,
+      `${p}/device/+/borders/set`,
+      `${p}/device/+/map/query`,
       `${p}/device/+/command/+`,
     ];
 

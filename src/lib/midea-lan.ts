@@ -13,6 +13,12 @@ import net from 'node:net';
 import fs from 'node:fs';
 import type { Socket } from 'node:net';
 import type MideaCloud from './midea-cloud';
+import type {
+  CleanZone,
+  ForbiddenZone,
+  MapPoint,
+  VirtualWall,
+} from './midea-map';
 
 /** Cloud client surface used by LAN key fetch (MideaCloud implements these). */
 interface MideaCloudLanClient {
@@ -68,16 +74,67 @@ interface LanControlResult {
 interface WorkStatus {
   work_status?: string;
   work_status_code?: number;
+  function_type?: string;
   control_type?: string | number;
   work_mode?: string | number;
   fan_level?: string | number;
   water_level?: string | number;
+  voice_level?: number;
+  walk_speed?: number;
+  mop_status?: string;
+  mop_status_code?: number;
+  vib_mop?: boolean;
+  electro_water?: boolean;
+  dust_clean_times_setting?: number;
+  dust_clean_times_count?: number;
+  dust_station_enabled?: boolean;
+  dust_collect_duration?: number;
+  child_lock?: boolean;
+  child_lock_follow_dnd?: boolean;
+  extended_flags?: number;
   area?: number;
   battery_percent?: number;
   work_time?: number;
   echo?: boolean;
   raw?: string;
   [key: string]: unknown;
+}
+
+interface DndSettings {
+  enabled: boolean;
+  start_hour: number;
+  start_minute: number;
+  end_hour: number;
+  end_minute: number;
+  raw?: string;
+}
+
+interface MultiMapState {
+  multi_house_enabled: boolean;
+  active_map_id: number;
+  map_id_bitmask: number;
+  max_maps: number;
+  raw?: string;
+}
+
+interface WifiInfo {
+  ip: string;
+  rssi: number;
+  ssid: string;
+  raw?: string;
+}
+
+interface LiveSettingsOptions {
+  fan?: string | number;
+  water?: string | number;
+  walkSpeed?: number;
+}
+
+interface RoomCleanSpec {
+  roomId: number;
+  cleanCount?: number;
+  fan?: string | number;
+  water?: string | number;
 }
 
 interface LanStateFile {
@@ -113,6 +170,7 @@ interface OpenSessionOpts {
 interface SendOpts {
   log?: LogFn;
   style?: string;
+  waitResp?: boolean;
 }
 
 interface WorkStartOptions {
@@ -675,10 +733,30 @@ async function sendV3(
   security: LocalSecuritySession,
   lanPacket: Buffer,
   log: LogFn = () => {},
+  waitResp = true,
 ): Promise<Buffer[]> {
   const framed = security.encode8370(lanPacket, MSGTYPE_ENCRYPTED_REQUEST);
   log('v3 send', framed.toString('hex').slice(0, 80) + '...');
   socket.write(framed);
+  if (!waitResp) {
+    // Fire-and-forget commands (e.g. 0x22 0x33 child_lock_follow_dnd, 0x22 0x29 reboot,
+    // 0x22 0x07 find, 0x35 0x04 map push) may not send any TCP reply or may close immediately.
+    try {
+      const raw = await socketRecv(socket, 800);
+      log('v3 recv (no-wait)', raw.toString('hex').slice(0, 80) + '...');
+      if (raw.includes(Buffer.from('ERROR'))) {
+        throw new Error('LAN device returned ERROR for command');
+      }
+      const { packets } = security.decode8370(raw);
+      return packets;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes('TCP recv timeout') || message.includes('TCP connection closed')) {
+        return [];
+      }
+      throw err;
+    }
+  }
   const raw = await socketRecv(socket);
   log('v3 recv', raw.toString('hex').slice(0, 80) + '...');
   if (raw.includes(Buffer.from('ERROR'))) {
@@ -686,6 +764,78 @@ async function sendV3(
   }
   const { packets } = security.decode8370(raw);
   return packets;
+}
+
+const FAN_LEVEL_MAP: Record<string, number> = {
+  off: 0,
+  soft: 1,
+  low: 1,
+  normal: 2,
+  high: 3,
+};
+
+const WATER_LEVEL_MAP: Record<string, number> = {
+  off: 0,
+  low: 1,
+  normal: 2,
+  high: 3,
+};
+
+function clampByte(n: number, min = 0, max = 255): number {
+  const v = Math.round(Number(n));
+  if (!Number.isFinite(v)) return min;
+  return Math.max(min, Math.min(max, v));
+}
+
+function clampInt16(n: number): number {
+  const v = Math.round(Number(n));
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(-32768, Math.min(32767, v));
+}
+
+function resolveFanLevel(v: string | number | undefined, fallback = 2): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return clampByte(v, 0, 3);
+  if (typeof v === 'string') {
+    const key = v.trim().toLowerCase();
+    if (FAN_LEVEL_MAP[key] !== undefined) return FAN_LEVEL_MAP[key]!;
+    const parsed = Number(key);
+    if (Number.isFinite(parsed)) return clampByte(parsed, 0, 3);
+  }
+  return fallback;
+}
+
+function resolveWaterLevel(v: string | number | undefined, fallback = 0): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return clampByte(v, 0, 3);
+  if (typeof v === 'string') {
+    const key = v.trim().toLowerCase();
+    if (WATER_LEVEL_MAP[key] !== undefined) return WATER_LEVEL_MAP[key]!;
+    const parsed = Number(key);
+    if (Number.isFinite(parsed)) return clampByte(parsed, 0, 3);
+  }
+  return fallback;
+}
+
+/**
+ * Encode border / zone rectangle entries for 0x02 0x22 0x0F / 0x10 / 0x11 / 0x1D:
+ * [count, ...(count × 9B: id_u8, x1_i16le, y1_i16le, x2_i16le, y2_i16le)]
+ */
+function encodeRectEntries(
+  items: Array<{ id?: number; x1: number; y1: number; x2: number; y2: number }>,
+  maxItems = 15,
+): Buffer {
+  const list = items.slice(0, maxItems);
+  const out = Buffer.alloc(1 + list.length * 9);
+  out[0] = list.length;
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i]!;
+    const off = 1 + i * 9;
+    out[off] = clampByte(item.id != null ? item.id : i + 1, 1, 255);
+    out.writeInt16LE(clampInt16(item.x1), off + 1);
+    out.writeInt16LE(clampInt16(item.y1), off + 3);
+    out.writeInt16LE(clampInt16(item.x2), off + 5);
+    out.writeInt16LE(clampInt16(item.y2), off + 7);
+  }
+  return out;
 }
 
 /**
@@ -697,14 +847,13 @@ async function sendV3(
  * does not engage mopping if function_type stays dustBox.
  */
 function buildWorkStartAa(options: WorkStartOptions = {}): Buffer {
-  const FAN: Record<string, number> = { off: 0, soft: 1, low: 1, normal: 2, high: 3 };
-  const WATER: Record<string, number> = { off: 0, low: 1, normal: 2, high: 3 };
   // plugin work_mode names; cloud Lua default is arc when work_mode omitted
   const CLEAN: Record<string, number> = {
     arc: 2,
     auto: 8,
     random: 1,
     edge: 3,
+    spot: 4,
     area: 10,
     // Some firmwares expose mop modes as work_mode strings (cloud); LAN uses
     // function_type below. Keep aliases so callers can pass either.
@@ -713,11 +862,9 @@ function buildWorkStartAa(options: WorkStartOptions = {}): Buffer {
     sweep_and_mop: 8,
     sweep_then_mop: 8,
   };
-  const fanKey = options.fan;
-  const waterKey = options.water;
+  const fan = resolveFanLevel(options.fan, FAN_LEVEL_MAP.normal!);
+  const water = resolveWaterLevel(options.water, WATER_LEVEL_MAP.off!);
   const modeKey = options.workMode;
-  const fan = fanKey != null && FAN[fanKey] != null ? FAN[fanKey]! : FAN.normal!;
-  const water = waterKey != null && WATER[waterKey] != null ? WATER[waterKey]! : WATER.off!;
   const mode = modeKey != null && CLEAN[modeKey] != null ? CLEAN[modeKey]! : CLEAN.auto!;
   // 0 = dustBox (vacuum only), 1 = waterTanker (mop / mop+vac with water tank)
   const functionType = water > 0 ? 1 : 0;
@@ -748,9 +895,200 @@ function buildDockAa(): Buffer {
   return buildMdSmartAa(0x02, [0x22, 0x01, 0x00]);
 }
 
+/** Live change fan / water / walk speed without restarting cleaning (0x02 0x22 0x04). */
+function buildLiveSettingsAa(options: LiveSettingsOptions = {}): Buffer {
+  const fan = resolveFanLevel(options.fan, FAN_LEVEL_MAP.normal!);
+  const water = resolveWaterLevel(options.water, WATER_LEVEL_MAP.off!);
+  const walkSpeed = clampByte(options.walkSpeed ?? 0, 0, 100);
+  return buildMdSmartAa(0x02, [0x22, 0x04, fan, 0x00, water, walkSpeed]);
+}
+
+/** Set Do-Not-Disturb schedule (0x02 0x22 0x06). */
+function buildSetDndAa(dnd: {
+  enabled: boolean;
+  start_hour: number;
+  start_minute: number;
+  end_hour: number;
+  end_minute: number;
+}): Buffer {
+  return buildMdSmartAa(0x02, [
+    0x22,
+    0x06,
+    dnd.enabled ? 1 : 0,
+    clampByte(dnd.start_hour, 0, 23),
+    clampByte(dnd.start_minute, 0, 59),
+    clampByte(dnd.end_hour, 0, 23),
+    clampByte(dnd.end_minute, 0, 59),
+  ]);
+}
+
+/** Set voice prompt volume 0..100 (0x02 0x22 0x0A). */
+function buildSetVolumeAa(volume: number): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x0a, clampByte(volume, 0, 100)]);
+}
+
+/** Send robot to map coordinate (x, y) (0x02 0x22 0x0E). */
+function buildGoToPointAa(x: number, y: number): Buffer {
+  const buf = Buffer.alloc(6);
+  buf[0] = 0x22;
+  buf[1] = 0x0e;
+  buf.writeInt16LE(clampInt16(x), 2);
+  buf.writeInt16LE(clampInt16(y), 4);
+  return buildMdSmartAa(0x02, buf);
+}
+
+/** Start rectangular zone / area cleaning (0x02 0x22 0x0F). */
+function buildZoneCleanAa(zones: CleanZone[], cleanTimes = 1): Buffer {
+  const entries = encodeRectEntries(zones, 15);
+  const tail = Buffer.from([clampByte(cleanTimes, 1, 3)]);
+  return buildMdSmartAa(0x02, Buffer.concat([Buffer.from([0x22, 0x0f]), entries, tail]));
+}
+
+/** Set virtual walls (0x02 0x22 0x10). Pass [] to clear all walls. */
+function buildVirtualWallsAa(walls: VirtualWall[]): Buffer {
+  const entries = encodeRectEntries(walls, 15);
+  return buildMdSmartAa(0x02, Buffer.concat([Buffer.from([0x22, 0x10]), entries]));
+}
+
+/** Set forbidden / no-go zones (0x02 0x22 0x11). Pass [] to clear all zones. */
+function buildForbiddenZonesAa(zones: ForbiddenZone[]): Buffer {
+  const entries = encodeRectEntries(zones, 15);
+  return buildMdSmartAa(0x02, Buffer.concat([Buffer.from([0x22, 0x11]), entries]));
+}
+
+/** Set mop-forbidden / no-mop zones (0x02 0x22 0x1D). Pass [] to clear all zones. */
+function buildMopForbiddenZonesAa(zones: ForbiddenZone[]): Buffer {
+  const entries = encodeRectEntries(zones, 15);
+  return buildMdSmartAa(0x02, Buffer.concat([Buffer.from([0x22, 0x1d]), entries]));
+}
+
+/** Toggle persistent map saving (0x02 0x22 0x12). */
+function buildSetSaveMapAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x12, enabled ? 1 : 0]);
+}
+
+/** Toggle resume cleaning after auto-charge (0x02 0x22 0x13). */
+function buildSetCompleteCleanAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x13, enabled ? 1 : 0]);
+}
+
+/** Toggle vibration mop (0x02 0x22 0x19). */
+function buildSetVibMopAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x19, enabled ? 1 : 0]);
+}
+
+/** Pause active cleaning run (0x02 0x22 0x1B). */
+function buildPauseAa(): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x1b, 0x00]);
+}
+
+/** Resume paused cleaning run (0x02 0x22 0x1C). */
+function buildResumeAa(): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x1c, 0x00]);
+}
+
+/** Toggle multi-house / multi-floor map support (0x02 0x22 0x20). */
+function buildSetMultiHouseAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x20, enabled ? 1 : 0]);
+}
+
+/** Toggle electrolyzed water sterilization (0x02 0x22 0x22). */
+function buildSetElectroWaterAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x22, enabled ? 1 : 0]);
+}
+
 /** Plugin cmdManualDust — h([2,34,{key:11,val:37},{key:12,val:1}]) */
 function buildManualDustAa(): Buffer {
   return buildMdSmartAa(0x02, [0x22, 0x25, 0x01]);
+}
+
+/** Set auto-empty dust station frequency (every N cleans; 0=off) (0x02 0x22 0x25 0x02). */
+function buildSetDustTimesAa(times: number): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x25, 0x02, clampByte(times, 0, 10)]);
+}
+
+/** Set auto-empty dust suction duration in seconds (0x02 0x22 0x25 0x03). */
+function buildSetDustDurationAa(seconds: number): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x25, 0x03, clampByte(seconds, 5, 30)]);
+}
+
+/** Toggle silent OTA updates (0x02 0x22 0x26). */
+function buildSetSilentOtaAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x26, enabled ? 1 : 0]);
+}
+
+/** Trigger remote reboot (0x02 0x22 0x29 0x01). */
+function buildRebootAa(): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x29, 0x01]);
+}
+
+/** Toggle physical button child lock (0x02 0x22 0x32). */
+function buildSetChildLockAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x32, enabled ? 1 : 0]);
+}
+
+/** Toggle child lock follows DND window (0x02 0x22 0x33). */
+function buildSetChildLockFollowDndAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x33, enabled ? 1 : 0]);
+}
+
+/** Configure per-room cleaning preferences (0x02 0x22 0x40). */
+function buildRoomCleanAa(rooms: RoomCleanSpec[]): Buffer {
+  const list = rooms.slice(0, 15);
+  const body = Buffer.alloc(4 + list.length * 4);
+  body[0] = 0x22;
+  body[1] = 0x40;
+  body[2] = 0x00;
+  body[3] = list.length;
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i]!;
+    const off = 4 + i * 4;
+    body[off] = clampByte(r.roomId, 0, 255);
+    body[off + 1] = clampByte(r.cleanCount ?? 1, 1, 3);
+    body[off + 2] = resolveFanLevel(r.fan, FAN_LEVEL_MAP.normal!);
+    body[off + 3] = resolveWaterLevel(r.water, WATER_LEVEL_MAP.off!);
+  }
+  return buildMdSmartAa(0x02, body);
+}
+
+/**
+ * Start room-by-room cleaning (0x02 0x22 0x02 with mode=0x0A `zone_index`
+ * and up to 10 `[roomId, cleanCount]` pairs at frame offsets 20..39).
+ */
+function buildRoomCleanStartAa(rooms: RoomCleanSpec[]): Buffer {
+  const list = rooms.slice(0, 10);
+  const first = list[0];
+  const fan = resolveFanLevel(first?.fan, FAN_LEVEL_MAP.normal!);
+  const water = resolveWaterLevel(first?.water, WATER_LEVEL_MAP.off!);
+  const functionType = water > 0 ? 1 : 0;
+  // Payload starts at aa[10], so aa[20] is payload[10]
+  const body = Buffer.alloc(10 + 20, 0);
+  body[0] = 0x22;
+  body[1] = 0x02;
+  body[2] = functionType;
+  body[3] = 0x02; // auto
+  body[4] = 0x00; // move
+  body[5] = 0x0a; // mode = zone_index (room clean)
+  body[6] = fan;
+  body[7] = 0x00;
+  body[8] = water;
+  body[9] = 0x00;
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i]!;
+    body[10 + i * 2] = clampByte(r.roomId, 1, 255);
+    body[11 + i * 2] = clampByte(r.cleanCount ?? 1, 1, 3);
+  }
+  return buildMdSmartAa(0x02, body);
+}
+
+/** Toggle carpet mop lift / lift-drag (0x02 0x22 0x45). */
+function buildSetLiftDragAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x45, enabled ? 1 : 0]);
+}
+
+/** Toggle LDS precision mode (0x02 0x22 0x46). */
+function buildSetLdsPrecisionAa(enabled: boolean): Buffer {
+  return buildMdSmartAa(0x02, [0x22, 0x46, enabled ? 1 : 0]);
 }
 
 /** mdSmart.message.createMessage checksum (used by plugin bridge commands). */
@@ -778,6 +1116,68 @@ function buildStatusQueryAa(): Buffer {
   return buildMdSmartAa(0x03, [0x32, 0x01]);
 }
 
+function buildQuerySettingsAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x32, 0x02]);
+}
+
+function buildQueryDndAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x32, 0x05]);
+}
+
+function buildQueryMultiMapAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x32, 0x08]);
+}
+
+/** Trigger robot to upload room partition map to cloud (0x03 0x35 0x03). */
+function buildRequestRoomsAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x03]);
+}
+
+/** Trigger robot to upload full occupancy map to cloud (0x03 0x35 0x04). */
+function buildRequestMapAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x04]);
+}
+
+/** Play "Find My Robot" audio chime (0x03 0x35 0x07). */
+function buildFindRobotAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x07]);
+}
+
+/** Query charger dock position on map (0x03 0x35 0x08). */
+function buildQueryDockPositionAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x08]);
+}
+
+/** Query Save Map switch (0x03 0x35 0x10). */
+function buildQuerySaveMapAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x10]);
+}
+
+/** Query configured virtual walls (0x03 0x35 0x12). */
+function buildQueryVirtualWallsAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x12]);
+}
+
+/** Query configured forbidden zones (0x03 0x35 0x14). */
+function buildQueryForbiddenZonesAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x14]);
+}
+
+/** Query Silent OTA toggle (0x03 0x35 0x15). */
+function buildQuerySilentOtaAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x15]);
+}
+
+/** Query robot Wi-Fi IP / RSSI / SSID (0x03 0x35 0x16). */
+function buildQueryWifiInfoAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x35, 0x16]);
+}
+
+/** Query active voice pack ID (0x03 0x36). */
+function buildQueryVoicePackAa(): Buffer {
+  return buildMdSmartAa(0x03, [0x36]);
+}
+
 function decryptLanPacketPayload(packet5a5a: Buffer | null | undefined): Buffer | null {
   if (!packet5a5a || packet5a5a.length < 56) return null;
   if (packet5a5a[0] !== 0x5a || packet5a5a[1] !== 0x5a) return packet5a5a;
@@ -794,8 +1194,22 @@ function extractAa(buf: Buffer | null | undefined): Buffer | null {
   return buf.slice(idx, idx + len + 1);
 }
 
-function decodeWorkStatusAa(aa: Buffer | null | undefined): WorkStatus | null {
+function splitAaBody(aa: Buffer | null | undefined): { msgType: number; p: Buffer } | null {
   if (!aa || aa.length < 12) return null;
+  let base = 0;
+  if (aa[9] === 0x01) base = 1;
+  if (10 + base >= aa.length) return null;
+  const msgType = aa[9 + base]!;
+  // Strip trailing checksum byte so payload length checks are exact.
+  const p = aa.slice(10 + base, aa.length - 1);
+  return { msgType, p };
+}
+
+function decodeWorkStatusAa(aa: Buffer | null | undefined): WorkStatus | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed || !aa) return null;
+  const { msgType, p } = parsed;
+
   const workNames: Record<number, string> = {
     1: 'charge',
     2: 'work',
@@ -819,34 +1233,40 @@ function decodeWorkStatusAa(aa: Buffer | null | undefined): WorkStatus | null {
     1: 'random',
     2: 'arc',
     3: 'edge',
+    4: 'spot',
+    5: 'screw',
+    6: 'bed',
+    7: 'wide_screw',
     8: 'auto',
-    10: 'area',
+    9: 'area',
+    10: 'zone_index',
+    11: 'zone_rect',
+    12: 'path',
+  };
+  const functionNames: Record<number, string> = {
+    0: 'dustBox',
+    1: 'waterTanker',
+  };
+  const mopNames: Record<number, string> = {
+    0: 'none',
+    1: 'installed',
+    2: 'lack_water',
   };
 
   // Ignore pure SETTING echoes (msgType 0x02) — not status
-  let base = 0;
-  if (aa[9] === 0x01) base = 1;
-  const msgType = aa[9 + base]!;
   if (msgType === 0x02) {
     return { raw: aa.toString('hex'), echo: true };
   }
 
-  const p = aa.slice(10 + base);
-
-  // Query reply 0x03 / 0x32 / 0x01
-  // Layout matches Valetudo legacy multi-one status (payload starts at 0x32 0x01).
-  if (msgType === 0x03 && p[0] === 0x32 && p[1] === 0x01) {
+  // Query reply 0x03 / 0x32 / 0x01 (50-byte status frame)
+  if (msgType === 0x03 && p[0] === 0x32 && p[1] === 0x01 && p.length >= 14) {
     const code = p[2]!;
     const functionType = p[3]!;
     const control = p[4]!;
     const mode = p[6]!;
     const fan = p[7]!;
     const water = p[9]!;
-    const functionNames: Record<number, string> = {
-      0: 'dustBox',
-      1: 'waterTanker',
-    };
-    return {
+    const out: WorkStatus = {
       work_status: workNames[code] || String(code),
       work_status_code: code,
       function_type: functionNames[functionType] || String(functionType),
@@ -855,24 +1275,259 @@ function decodeWorkStatusAa(aa: Buffer | null | undefined): WorkStatus | null {
       fan_level: fanNames[fan] || String(fan),
       area: p[8],
       water_level: waterNames[water] || String(water),
+      voice_level: p[10],
       battery_percent: p[12],
       work_time: p[13],
       raw: aa.toString('hex'),
     };
+    if (p.length > 17) {
+      out.mop_status_code = p[17];
+      out.mop_status = mopNames[p[17]!] || String(p[17]);
+    }
+    if (p.length > 19) out.walk_speed = p[19];
+    if (p.length > 25) out.vib_mop = p[25]! !== 0;
+    if (p.length > 26) out.electro_water = p[26]! !== 0;
+    if (p.length > 29) out.dust_clean_times_setting = p[29];
+    if (p.length > 30) out.dust_clean_times_count = p[30];
+    if (p.length > 31) out.dust_station_enabled = p[31]! !== 0;
+    if (p.length > 32) out.dust_collect_duration = p[32];
+    if (p.length > 34) out.extended_flags = p[34];
+    // Verified from clean_robotic RESP_0x03_0x32_0x01:
+    // aa[45] (p[35]) = [g_oGlobalStatus+77], aa[46] (p[36]) = child_lock ([+78]),
+    // aa[47] (p[37]) = child_lock_follow_dnd ([+79])
+    if (p.length > 36) out.child_lock = p[36]! !== 0;
+    if (p.length > 37) out.child_lock_follow_dnd = p[37]! !== 0;
+    return out;
   }
 
-  // Async status push 0x04 / 0x42 (seen on LAN after control)
+  // Async status push 0x04 / 0x42 (48-byte frame seen on LAN after control)
   if (msgType === 0x04 && p[0] === 0x42 && p.length > 11) {
     const code = p[1]!;
-    return {
+    const functionType = p[2]!;
+    const control = p[3]!;
+    const mode = p[5]!;
+    const fan = p[6]!;
+    const water = p[8]!;
+    const out: WorkStatus = {
       work_status: workNames[code] || String(code),
       work_status_code: code,
+      function_type: functionNames[functionType] || String(functionType),
+      control_type: control === 1 ? 'manual' : control === 2 ? 'auto' : String(control),
+      work_mode: modeNames[mode] || String(mode),
+      fan_level: fanNames[fan] || String(fan),
+      area: p[7],
+      water_level: waterNames[water] || String(water),
+      voice_level: p[9],
       battery_percent: p[11],
+      work_time: p.length > 12 ? p[12] : undefined,
       raw: aa.toString('hex'),
     };
+    if (p.length > 16) {
+      out.mop_status_code = p[16];
+      out.mop_status = mopNames[p[16]!] || String(p[16]);
+    }
+    if (p.length > 18) out.walk_speed = p[18];
+    if (p.length > 23) out.vib_mop = p[23]! !== 0;
+    if (p.length > 24) out.electro_water = p[24]! !== 0;
+    if (p.length > 27) out.dust_clean_times_setting = p[27];
+    if (p.length > 28) out.dust_clean_times_count = p[28];
+    if (p.length > 29) out.dust_station_enabled = p[29]! !== 0;
+    if (p.length > 30) out.dust_collect_duration = p[30];
+    if (p.length > 32) out.extended_flags = p[32];
+    // Verified from clean_robotic handleMcuMsg0x04_0x42:
+    // aa[43] (p[33]) = [+77], aa[44] (p[34]) = child_lock ([+78]), aa[45] (p[35]) = child_lock_follow_dnd ([+79])
+    if (p.length > 34) out.child_lock = p[34]! !== 0;
+    if (p.length > 35) out.child_lock_follow_dnd = p[35]! !== 0;
+    return out;
   }
 
   return { raw: aa.toString('hex') };
+}
+
+function decodeDndAa(aa: Buffer | null | undefined): DndSettings | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed || !aa) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x32 || p[1] !== 0x05 || p.length < 7) return null;
+  return {
+    enabled: p[2]! !== 0,
+    start_hour: p[3]!,
+    start_minute: p[4]!,
+    end_hour: p[5]!,
+    end_minute: p[6]!,
+    raw: aa.toString('hex'),
+  };
+}
+
+function decodeMultiMapAa(aa: Buffer | null | undefined): MultiMapState | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed || !aa) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x32 || p[1] !== 0x08 || p.length < 6) return null;
+  return {
+    multi_house_enabled: p[2]! !== 0,
+    active_map_id: p[3]!,
+    map_id_bitmask: p[4]!,
+    max_maps: p[5]!,
+    raw: aa.toString('hex'),
+  };
+}
+
+/**
+ * Decode 0x02 0x22 0x20 reply code from clean_robotic EnableMultiHouseMap:
+ * 0 = success, 1 = robot busy (working/paused/returning to dock), 2 = >1 floor map saved.
+ */
+function decodeSetMultiHouseReplyAa(aa: Buffer | null | undefined): number | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x02 || p[0] !== 0x22 || p[1] !== 0x20 || p.length < 3) return null;
+  return p[2]!;
+}
+
+function decodeSaveMapAa(aa: Buffer | null | undefined): boolean | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x35 || p[1] !== 0x10 || p.length < 3) return null;
+  return p[2]! !== 0;
+}
+
+function decodeSilentOtaAa(aa: Buffer | null | undefined): boolean | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x35 || p[1] !== 0x15 || p.length < 3) return null;
+  return p[2]! !== 0;
+}
+
+function decodeDockPositionAa(aa: Buffer | null | undefined): MapPoint | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x35 || p[1] !== 0x08 || p.length < 6) return null;
+  // Verified live on S8+ (both LAN and Cloud): 03 35 08 returns Big-Endian uint16 grid coords (e.g. 01 69 01 85 = 361, 389 on 801x801 grid)
+  return {
+    x: p.readUInt16BE(2),
+    y: p.readUInt16BE(4),
+  };
+}
+
+function decodeVirtualWallsAa(aa: Buffer | null | undefined): VirtualWall[] | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x35 || p[1] !== 0x12 || p.length < 3) return null;
+  const count = p[2]!;
+  if (count === 0) return [];
+  const walls: VirtualWall[] = [];
+  // Standard S8+ reply entry is 10 bytes: [id_u8, type_u8, x1_i16le, y1_i16le, x2_i16le, y2_i16le]
+  const stride = p.length >= 3 + count * 10 ? 10 : p.length >= 3 + count * 9 ? 9 : 0;
+  if (!stride) return walls;
+  for (let i = 0; i < count; i++) {
+    const off = 3 + i * stride;
+    const id = p[off]!;
+    if (stride === 10) {
+      walls.push({
+        id,
+        type: p[off + 1]!,
+        x1: p.readInt16LE(off + 2),
+        y1: p.readInt16LE(off + 4),
+        x2: p.readInt16LE(off + 6),
+        y2: p.readInt16LE(off + 8),
+      });
+    } else {
+      walls.push({
+        id,
+        x1: p.readInt16LE(off + 1),
+        y1: p.readInt16LE(off + 3),
+        x2: p.readInt16LE(off + 5),
+        y2: p.readInt16LE(off + 7),
+      });
+    }
+  }
+  return walls;
+}
+
+function decodeForbiddenZonesAa(aa: Buffer | null | undefined): ForbiddenZone[] | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x35 || p[1] !== 0x14 || p.length < 3) return null;
+
+  const zones: ForbiddenZone[] = [];
+  // Format A (firmware 0x35 0x14): p[2]=1, p[3]=count, then count * 17B [id, 4x(x_i16le, y_i16le)]
+  if (p.length >= 4 && p[2] === 1) {
+    const count = p[3]!;
+    if (count === 0) return [];
+    const stride = p.length >= 4 + count * 18 ? 18 : p.length >= 4 + count * 17 ? 17 : 0;
+    if (stride) {
+      for (let i = 0; i < count; i++) {
+        const off = 4 + i * stride;
+        const id = p[off]!;
+        const ptsStart = off + (stride === 18 ? 2 : 1);
+        const pts: [MapPoint, MapPoint, MapPoint, MapPoint] = [
+          { x: p.readInt16LE(ptsStart), y: p.readInt16LE(ptsStart + 2) },
+          { x: p.readInt16LE(ptsStart + 4), y: p.readInt16LE(ptsStart + 6) },
+          { x: p.readInt16LE(ptsStart + 8), y: p.readInt16LE(ptsStart + 10) },
+          { x: p.readInt16LE(ptsStart + 12), y: p.readInt16LE(ptsStart + 14) },
+        ];
+        const xs = pts.map((pt) => pt.x);
+        const ys = pts.map((pt) => pt.y);
+        zones.push({
+          id,
+          x1: Math.min(...xs),
+          y1: Math.min(...ys),
+          x2: Math.max(...xs),
+          y2: Math.max(...ys),
+          points: pts,
+        });
+      }
+      return zones;
+    }
+  }
+
+  // Format B fallback: p[2]=count, then count * 9B [id, x1, y1, x2, y2] or count * 10B [id, type, x1, y1, x2, y2]
+  const count = p[2]!;
+  if (count === 0) return [];
+  const stride = p.length >= 3 + count * 10 ? 10 : p.length >= 3 + count * 9 ? 9 : 0;
+  if (!stride) return zones;
+  for (let i = 0; i < count; i++) {
+    const off = 3 + i * stride;
+    const coordOff = off + (stride === 10 ? 2 : 1);
+    zones.push({
+      id: p[off]!,
+      x1: p.readInt16LE(coordOff),
+      y1: p.readInt16LE(coordOff + 2),
+      x2: p.readInt16LE(coordOff + 4),
+      y2: p.readInt16LE(coordOff + 6),
+    });
+  }
+  return zones;
+}
+
+function decodeWifiInfoAa(aa: Buffer | null | undefined): WifiInfo | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed || !aa) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x35 || p[1] !== 0x16 || p.length < 8) return null;
+  const ip = `${p[2]!}.${p[3]!}.${p[4]!}.${p[5]!}`;
+  const rssiRaw = p[6]!;
+  const rssi = rssiRaw > 0 ? -rssiRaw : 0;
+  const ssidLen = p[7]!;
+  const ssid =
+    ssidLen > 0 && p.length >= 8 + ssidLen
+      ? p.slice(8, 8 + ssidLen).toString('utf8').replace(/[\0\r\n]+$/g, '')
+      : '';
+  return { ip, rssi, ssid, raw: aa.toString('hex') };
+}
+
+function decodeVoicePackAa(aa: Buffer | null | undefined): number | null {
+  const parsed = splitAaBody(aa);
+  if (!parsed) return null;
+  const { msgType, p } = parsed;
+  if (msgType !== 0x03 || p[0] !== 0x36 || p.length < 2) return null;
+  return p[1]!;
 }
 
 function unwrapReplyPackets(packets: Buffer[]): Buffer[] {
@@ -1100,7 +1755,13 @@ async function sendAa(
       ? buildLanPacket(session.deviceId, aaFrame)
       : buildLanPacketRaw(session.deviceId, aaFrame);
   log('aa', aaFrame.toString('hex'), 'style', style);
-  const packets = await sendV3(session.socket, session.security, packet, log);
+  const packets = await sendV3(
+    session.socket,
+    session.security,
+    packet,
+    log,
+    opts.waitResp !== false,
+  );
   return unwrapReplyPackets(packets);
 }
 
@@ -1111,7 +1772,11 @@ async function sendControl(
 ): Promise<LanControlResult> {
   const log: LogFn = options.log || (() => {});
   const style = options.style || 'encrypted';
-  const replies = await sendAa(session, aaFrame, { log, style });
+  const replies = await sendAa(session, aaFrame, {
+    log,
+    style,
+    waitResp: options.waitResp,
+  });
   return {
     aa: aaFrame.toString('hex'),
     style,
@@ -1200,6 +1865,64 @@ async function queryWorkStatus(
   return lastReplies[0] ? decodeWorkStatusAa(lastReplies[0]) : null;
 }
 
+/**
+ * Generic AA query helper over an active V3 LAN session:
+ * sends `aaFrame`, runs `decoder(aa)` on replies and drains short trailing
+ * unsolicited pushes (`0x04`) before retrying.
+ */
+async function queryAa<T>(
+  session: LanSession,
+  aaFrame: Buffer,
+  decoder: (aa: Buffer) => T | null,
+  opts: SendOpts & { attempts?: number } = {},
+): Promise<{ value: T | null; rawReplies: string[] }> {
+  const style = opts.style || 'encrypted';
+  const log: LogFn = opts.log || (() => {});
+  const maxAttempts = opts.attempts ?? 2;
+  const rawReplies: string[] = [];
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (session.socket.destroyed) {
+      throw new Error('TCP connection closed');
+    }
+    const replies = await sendAa(session, aaFrame, { ...opts, style });
+    for (const r of replies) {
+      rawReplies.push(r.toString('hex'));
+      const decoded = decoder(r);
+      if (decoded !== null) {
+        return { value: decoded, rawReplies };
+      }
+    }
+
+    const deadline = Date.now() + 200;
+    while (Date.now() < deadline) {
+      try {
+        const waitMs = Math.min(200, Math.max(50, deadline - Date.now()));
+        const raw = await socketRecv(session.socket, waitMs);
+        if (raw.includes(Buffer.from('ERROR'))) {
+          throw new Error('LAN device returned ERROR');
+        }
+        const { packets } = session.security.decode8370(raw);
+        for (const aa of unwrapReplyPackets(packets)) {
+          rawReplies.push(aa.toString('hex'));
+          const decoded = decoder(aa);
+          if (decoded !== null) {
+            return { value: decoded, rawReplies };
+          }
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (message.includes('TCP recv timeout')) break;
+        if (message.includes('closed')) throw err;
+        log('queryAa trailing drain:', message);
+        break;
+      }
+    }
+  }
+
+  return { value: null, rawReplies };
+}
+
 async function startCleaning(
   session: LanSession,
   options: ControlOptions = {},
@@ -1222,6 +1945,20 @@ async function stopCleaning(
   return sendControl(session, buildStopAa(), options);
 }
 
+async function pauseCleaning(
+  session: LanSession,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildPauseAa(), options);
+}
+
+async function resumeCleaning(
+  session: LanSession,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildResumeAa(), options);
+}
+
 async function returnToDock(
   session: LanSession,
   options: ControlOptions = {},
@@ -1234,6 +1971,149 @@ async function manualDust(
   options: ControlOptions = {},
 ): Promise<LanControlResult> {
   return sendControl(session, buildManualDustAa(), options);
+}
+
+async function findRobot(
+  session: LanSession,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildFindRobotAa(), options);
+}
+
+async function setLiveSettings(
+  session: LanSession,
+  settings: LiveSettingsOptions,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildLiveSettingsAa(settings), options);
+}
+
+async function setVolume(
+  session: LanSession,
+  volume: number,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildSetVolumeAa(volume), options);
+}
+
+async function setDnd(
+  session: LanSession,
+  dnd: DndSettings,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildSetDndAa(dnd), options);
+}
+
+async function goToPoint(
+  session: LanSession,
+  x: number,
+  y: number,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildGoToPointAa(x, y), options);
+}
+
+async function zoneClean(
+  session: LanSession,
+  zones: CleanZone[],
+  cleanTimes = 1,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildZoneCleanAa(zones, cleanTimes), options);
+}
+
+async function roomClean(
+  session: LanSession,
+  rooms: RoomCleanSpec[],
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildRoomCleanAa(rooms), options);
+}
+
+async function setVirtualWalls(
+  session: LanSession,
+  walls: VirtualWall[],
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildVirtualWallsAa(walls), options);
+}
+
+async function setForbiddenZones(
+  session: LanSession,
+  zones: ForbiddenZone[],
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildForbiddenZonesAa(zones), options);
+}
+
+async function setMopForbiddenZones(
+  session: LanSession,
+  zones: ForbiddenZone[],
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildMopForbiddenZonesAa(zones), options);
+}
+
+async function requestMap(
+  session: LanSession,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildRequestMapAa(), options);
+}
+
+async function rebootDevice(
+  session: LanSession,
+  options: ControlOptions = {},
+): Promise<LanControlResult> {
+  return sendControl(session, buildRebootAa(), options);
+}
+
+async function queryDnd(session: LanSession, opts: SendOpts = {}): Promise<DndSettings | null> {
+  return (await queryAa(session, buildQueryDndAa(), decodeDndAa, opts)).value;
+}
+
+async function querySaveMap(session: LanSession, opts: SendOpts = {}): Promise<boolean | null> {
+  return (await queryAa(session, buildQuerySaveMapAa(), decodeSaveMapAa, opts)).value;
+}
+
+async function queryMultiMap(
+  session: LanSession,
+  opts: SendOpts = {},
+): Promise<MultiMapState | null> {
+  return (await queryAa(session, buildQueryMultiMapAa(), decodeMultiMapAa, opts)).value;
+}
+
+async function queryDockPosition(
+  session: LanSession,
+  opts: SendOpts = {},
+): Promise<MapPoint | null> {
+  return (await queryAa(session, buildQueryDockPositionAa(), decodeDockPositionAa, opts)).value;
+}
+
+async function queryVirtualWalls(
+  session: LanSession,
+  opts: SendOpts = {},
+): Promise<VirtualWall[] | null> {
+  return (await queryAa(session, buildQueryVirtualWallsAa(), decodeVirtualWallsAa, opts)).value;
+}
+
+async function queryForbiddenZones(
+  session: LanSession,
+  opts: SendOpts = {},
+): Promise<ForbiddenZone[] | null> {
+  return (await queryAa(session, buildQueryForbiddenZonesAa(), decodeForbiddenZonesAa, opts)).value;
+}
+
+async function querySilentOta(session: LanSession, opts: SendOpts = {}): Promise<boolean | null> {
+  return (await queryAa(session, buildQuerySilentOtaAa(), decodeSilentOtaAa, opts)).value;
+}
+
+async function queryWifiInfo(session: LanSession, opts: SendOpts = {}): Promise<WifiInfo | null> {
+  return (await queryAa(session, buildQueryWifiInfoAa(), decodeWifiInfoAa, opts)).value;
+}
+
+async function queryVoicePack(session: LanSession, opts: SendOpts = {}): Promise<number | null> {
+  return (await queryAa(session, buildQueryVoicePackAa(), decodeVoicePackAa, opts)).value;
 }
 
 async function setFanLevel(
@@ -1414,25 +2294,98 @@ const MideaLan = {
   authenticateV3,
   buildLanPacket,
   buildLanPacketRaw,
+  buildMdSmartAa,
   buildStatusQueryAa,
   buildWorkStartAa,
   buildStopAa,
+  buildPauseAa,
+  buildResumeAa,
   buildDockAa,
+  buildLiveSettingsAa,
+  buildSetDndAa,
+  buildSetVolumeAa,
+  buildGoToPointAa,
+  buildZoneCleanAa,
+  buildVirtualWallsAa,
+  buildForbiddenZonesAa,
+  buildMopForbiddenZonesAa,
+  buildSetSaveMapAa,
+  buildSetCompleteCleanAa,
+  buildSetVibMopAa,
+  buildSetMultiHouseAa,
+  buildSetElectroWaterAa,
   buildManualDustAa,
+  buildSetDustTimesAa,
+  buildSetDustDurationAa,
+  buildSetSilentOtaAa,
+  buildRebootAa,
+  buildSetChildLockAa,
+  buildSetChildLockFollowDndAa,
+  buildRoomCleanAa,
+  buildRoomCleanStartAa,
+  buildSetLiftDragAa,
+  buildSetLdsPrecisionAa,
+  buildQuerySettingsAa,
+  buildQueryDndAa,
+  buildQueryMultiMapAa,
+  buildRequestRoomsAa,
+  buildRequestMapAa,
+  buildFindRobotAa,
+  buildQueryDockPositionAa,
+  buildQuerySaveMapAa,
+  buildQueryVirtualWallsAa,
+  buildQueryForbiddenZonesAa,
+  buildQuerySilentOtaAa,
+  buildQueryWifiInfoAa,
+  buildQueryVoicePackAa,
   sendV3,
   sendAa,
   sendControl,
+  queryAa,
   openSession,
   openSessionFromState,
   closeSession,
   queryWorkStatus,
+  queryDnd,
+  querySaveMap,
+  queryMultiMap,
+  queryDockPosition,
+  queryVirtualWalls,
+  queryForbiddenZones,
+  querySilentOta,
+  queryWifiInfo,
+  queryVoicePack,
   startCleaning,
   stopCleaning,
+  pauseCleaning,
+  resumeCleaning,
   returnToDock,
   manualDust,
+  findRobot,
+  setLiveSettings,
+  setVolume,
+  setDnd,
+  goToPoint,
+  zoneClean,
+  roomClean,
+  setVirtualWalls,
+  setForbiddenZones,
+  setMopForbiddenZones,
+  requestMap,
+  rebootDevice,
   setFanLevel,
   setWaterLevel,
   decodeWorkStatusAa,
+  decodeDndAa,
+  decodeMultiMapAa,
+  decodeSetMultiHouseReplyAa,
+  decodeSaveMapAa,
+  decodeSilentOtaAa,
+  decodeDockPositionAa,
+  decodeVirtualWallsAa,
+  decodeForbiddenZonesAa,
+  decodeWifiInfoAa,
+  decodeVoicePackAa,
   probeLocal,
   loadLanStateFile,
   getLanDevice,
@@ -1450,6 +2403,11 @@ type _LanSession = LanSession;
 type _LanControlResult = LanControlResult;
 type _WorkStatus = WorkStatus;
 type _MideaCloudLanClient = MideaCloudLanClient;
+type _DndSettings = DndSettings;
+type _MultiMapState = MultiMapState;
+type _WifiInfo = WifiInfo;
+type _LiveSettingsOptions = LiveSettingsOptions;
+type _RoomCleanSpec = RoomCleanSpec;
 
 namespace MideaLan {
   export type DiscoverDevice = _DiscoverDevice;
@@ -1458,6 +2416,11 @@ namespace MideaLan {
   export type LanControlResult = _LanControlResult;
   export type WorkStatus = _WorkStatus;
   export type MideaCloudLanClient = _MideaCloudLanClient;
+  export type DndSettings = _DndSettings;
+  export type MultiMapState = _MultiMapState;
+  export type WifiInfo = _WifiInfo;
+  export type LiveSettingsOptions = _LiveSettingsOptions;
+  export type RoomCleanSpec = _RoomCleanSpec;
 }
 
 export = MideaLan;

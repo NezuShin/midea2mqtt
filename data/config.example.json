@@ -16,6 +16,17 @@
     "topicPrefix": "midea2mqtt",
     "retain": true
   },
+  // Built-in Web UI (map viewer, virtual walls / forbidden zones, and all robot settings).
+  "web": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 8080
+  },
+  // Optional overrides for the Midea Robotics M7/S8+ cloud map server (auto-resolved by default).
+  // "cloudMap": {
+  //   "mapServerUrl": "https://api-ru.mzrobo.com",
+  //   "sn8": "75000025"
+  // },
   // Status query interval in milliseconds. 0 means disabled.
   "cloudQueryInterval": 60000,
   "localQueryInterval": 60000,

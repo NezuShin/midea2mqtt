@@ -1,8 +1,15 @@
 import type { AppConfig } from './util/config';
 import { loadConfig } from './util/config';
 import { createLogger, type AppLogger } from './util/logger';
-import { MideaManager, type DeviceSettings } from './managers/midea-manager';
+import {
+  MideaManager,
+  type DeviceSettings,
+  type RobotSettingsPatch,
+} from './managers/midea-manager';
 import { MqttManager } from './managers/mqtt-manager';
+import type { CleanZone, RobotBorders } from './lib/midea-map';
+import type { RoomCleanSpec } from './lib/midea-lan';
+import { WebServer } from './web/web-server';
 
 export class Midea2Mqtt {
   private static _instance: Midea2Mqtt | null = null;
@@ -18,6 +25,7 @@ export class Midea2Mqtt {
   private log: AppLogger | null = null;
   private midea: MideaManager | null = null;
   private mqtt: MqttManager | null = null;
+  private web: WebServer | null = null;
   private localPollTimer: NodeJS.Timeout | null = null;
   private cloudPollTimer: NodeJS.Timeout | null = null;
   private started = false;
@@ -37,12 +45,23 @@ export class Midea2Mqtt {
 
     this.midea = new MideaManager(this.config, this.log);
     this.mqtt = new MqttManager(this.config, this.log);
+    this.web = new WebServer(this.config.web, this.midea, this.log, {
+      onDevicesRefreshed: async () => {
+        if (this.mqtt && this.midea) {
+          await this.mqtt.publish(this.mqtt.topic('bridge', 'devices'), this.midea.getDevices());
+        }
+      },
+      onStatusUpdated: async (applianceId) => {
+        await this.publishStatus(applianceId);
+      },
+    });
 
     await this.midea.login();
     await this.mqtt.connect((topic, payload) => this.onMqttMessage(topic, payload));
 
     this.started = true;
     await this.requestDevicesAndPublish();
+    await this.web.start();
     this.startPolling();
 
     this.log.info('midea2mqtt started');
@@ -50,6 +69,7 @@ export class Midea2Mqtt {
 
   async stop(): Promise<void> {
     this.stopPolling();
+    if (this.web) await this.web.close();
     if (this.mqtt) await this.mqtt.close();
     if (this.midea) await this.midea.close();
     this.started = false;
@@ -168,6 +188,42 @@ export class Midea2Mqtt {
         return;
       }
 
+      if (kind === 'settings' && parts[3] === 'query') {
+        const settings = await midea.getSettings(applianceId);
+        await mqtt.publish(mqtt.topic('device', applianceId, 'settings'), settings);
+        return;
+      }
+
+      if (kind === 'settings' && parts[3] === 'set') {
+        const patch = mqtt.parseJson5Object(payload) as RobotSettingsPatch;
+        const result = await midea.updateSettings(applianceId, patch);
+        await mqtt.publish(mqtt.topic('device', applianceId, 'settings'), result.settings);
+        await this.publishStatus(applianceId);
+        return;
+      }
+
+      if (kind === 'borders' && parts[3] === 'query') {
+        const borders = await midea.getBorders(applianceId);
+        await mqtt.publish(mqtt.topic('device', applianceId, 'borders'), borders);
+        return;
+      }
+
+      if (kind === 'borders' && parts[3] === 'set') {
+        const patch = mqtt.parseJson5Object(payload) as Partial<RobotBorders>;
+        const result = await midea.setBorders(applianceId, patch);
+        await mqtt.publish(mqtt.topic('device', applianceId, 'borders'), {
+          ...result.borders,
+          communication_type: result.communication_type,
+        });
+        return;
+      }
+
+      if (kind === 'map' && parts[3] === 'query') {
+        const map = await midea.refreshMap(applianceId);
+        await mqtt.publish(mqtt.topic('device', applianceId, 'map'), map);
+        return;
+      }
+
       if (kind === 'command' && parts[3]) {
         const command = parts[3];
         switch (command) {
@@ -179,12 +235,45 @@ export class Midea2Mqtt {
           case 'stop':
             await midea.stop(applianceId);
             break;
+          case 'pause':
+            await midea.pause(applianceId);
+            break;
+          case 'resume':
+            await midea.resume(applianceId);
+            break;
           case 'dock':
             await midea.dock(applianceId);
             break;
           case 'dust':
             await midea.dust(applianceId);
             break;
+          case 'find':
+            await midea.find(applianceId);
+            return;
+          case 'reboot':
+            await midea.reboot(applianceId);
+            return;
+          case 'request-map':
+            await midea.requestMapPush(applianceId);
+            return;
+          case 'go-to-point': {
+            const body = mqtt.parseJson5Object(payload);
+            await midea.goToPoint(applianceId, Number(body.x), Number(body.y));
+            break;
+          }
+          case 'zone-clean': {
+            const body = mqtt.parseJson5Object(payload);
+            const zones = (body.zones as CleanZone[]) || [];
+            const cleanTimes = Number(body.clean_times ?? body.cleanTimes ?? 1);
+            await midea.zoneClean(applianceId, zones, cleanTimes);
+            break;
+          }
+          case 'room-clean': {
+            const body = mqtt.parseJson5Object(payload);
+            const rooms = (body.rooms as RoomCleanSpec[]) || [];
+            await midea.roomClean(applianceId, rooms);
+            break;
+          }
           default:
             log.warn(`Unknown command: ${command}`);
             return;

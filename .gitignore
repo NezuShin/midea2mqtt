@@ -6,6 +6,7 @@ apk_extract/
 .midea-lan.json
 data/.midea-lan.json
 data/config.json
+data/maps/
 node_modules/
 dist/
 logs/
