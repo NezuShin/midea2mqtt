@@ -219,6 +219,8 @@ When `web.enabled` is `true` (default), open `http://127.0.0.1:8080` in your bro
 - **Live Map & Robot Position**: displays cached or uploaded occupancy map (supports both room-segmented and unsegmented live SLAM maps), cleaning track, charger dock, and live robot position (local dock when docked; lightweight cloud track `/v1/app2pro/m7/track/whole/get` only when `connectCloud: true` and moving). Full map fetch runs only when you click **Fetch Cloud Map & Sync** or publish `{p}/device/{id}/map/query`.
 - **Interactive Border Editor**: visually draw, delete, sync from robot, save to robot, and clear **Virtual Walls**, **Forbidden (No-Go) Zones**, **Mop-Forbidden (No-Mop) Zones**, **Zone Clean** boxes, **Room Clean** selection, and **Go-To-Point** targets.
 - **All Robot Settings**: live fan/water/walk speed, voice volume, DND schedule, auto-empty station frequency & duration, vibration mop, electrolyzed water, carpet mop lift, LDS precision, save map, resume after charge, multi-floor maps, child lock, child lock follows DND, silent OTA, Wi-Fi diagnostics, and remote reboot.
+- **Themes**: includes Light (white), Dark, and Auto (device theme, enabled by default) modes switchable from the top bar.
+- **Embeddable Map Widget (`/widget`)**: clean standalone HTML page showing the map, robot position, charger dock, virtual walls, and forbidden zones — ready to embed via `<iframe>` in dashboards (e.g. Home Assistant, Node-RED, custom panels). Supports `/widget`, `/widget.html`, or `/widget/:id`, plus query options: `device`, `theme=system|light|dark`, `bg=transparent`, `labels=1|0`, `track=1|0`, `grid=1|0`, `legend=1|0`, `status=1|0`, `controls=1|0`, `interactive=1|0`, `poll=<seconds>`.
 
 > **Local-first & Cloud policy:** All data supported over LAN (status, settings, dock coordinates, virtual walls, forbidden zones, and control commands) is always fetched locally over TCP/6444. Cloud endpoints are only contacted when `account.connectCloud` is `true`: lightweight live moving position (`GET /api/devices/:id/position` and `robot_position` on status while non-docked) and on-demand full map fetch (`POST /api/devices/:id/map/refresh` / MQTT `map/query`). When `connectCloud` is `false`, zero cloud calls are made.
 
@@ -226,6 +228,7 @@ HTTP endpoints exposed by the built-in server:
 
 | Method & Path | Description |
 |---------------|-------------|
+| `GET /`, `GET /widget`, `GET /widget/:id` | Main Web UI and embeddable HTML map widget |
 | `GET /api/devices`, `POST /api/devices/refresh` | List / refresh devices and `connectCloud` flag |
 | `GET /api/devices/:id/status`, `POST /api/devices/:id/status/refresh` | Cached or live status (includes `robot_position`) |
 | `GET /api/devices/:id/position` | Live robot position (local dock when docked; lightweight cloud track if `connectCloud: true` and moving) |

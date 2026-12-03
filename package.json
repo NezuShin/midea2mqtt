@@ -5,9 +5,7 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
-    "start": "tsx src/index.ts",
-    "start:dist": "npm run build && node dist/index.js",
-    "dev": "tsx src/index.ts"
+    "start": "tsc && node dist/index.js"
   },
   "engines": {
     "node": ">=18"

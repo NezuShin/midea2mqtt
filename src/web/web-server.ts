@@ -9,6 +9,7 @@ import type {
 import type { CleanZone, RobotBorders } from '../lib/midea-map';
 import type { RoomCleanSpec } from '../lib/midea-lan';
 import { renderWebUiHtml } from './ui';
+import { renderWidgetHtml } from './widget';
 
 const MAX_BODY_BYTES = 16 * 1024 * 1024; // 16 MB (allows uploading .ppm / .map files)
 
@@ -122,6 +123,27 @@ export class WebServer {
 
     if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       const html = renderWebUiHtml();
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(html);
+      return;
+    }
+
+    if (
+      method === 'GET' &&
+      (pathname === '/widget' ||
+        pathname === '/widget/' ||
+        pathname === '/widget.html' ||
+        /^\/widget\/[^/]+$/.test(pathname))
+    ) {
+      const widgetDeviceMatch = pathname.match(/^\/widget\/([^/]+)$/);
+      const widgetDeviceId =
+        widgetDeviceMatch && widgetDeviceMatch[1]
+          ? decodeURIComponent(widgetDeviceMatch[1])
+          : undefined;
+      const html = renderWidgetHtml(widgetDeviceId);
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',

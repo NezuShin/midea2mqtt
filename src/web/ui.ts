@@ -1,3 +1,5 @@
+import { renderMapRendererScript } from './map-renderer';
+
 export function renderWebUiHtml(): string {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -5,12 +7,27 @@ export function renderWebUiHtml(): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Midea Vacuum Control — Map, Borders &amp; Settings</title>
+<script>
+(function () {
+  try {
+    var pref = localStorage.getItem('midea2mqtt-theme') || 'system';
+    var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var resolved = pref === 'light' ? 'light' : pref === 'dark' ? 'dark' : (sysDark ? 'dark' : 'light');
+    document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.setAttribute('data-theme-pref', pref);
+  } catch (e) {}
+})();
+</script>
 <style>
   :root {
+    color-scheme: dark;
     --bg: #0b1120;
     --panel: #111827;
     --panel-2: #1e293b;
+    --toolbar-bg: #0f172a;
     --border: #263248;
+    --divider: rgba(38, 50, 72, 0.6);
+    --heading: #ffffff;
     --text: #e2e8f0;
     --muted: #94a3b8;
     --accent: #38bdf8;
@@ -19,7 +36,143 @@ export function renderWebUiHtml(): string {
     --red: #ef4444;
     --orange: #f97316;
     --purple: #a855f7;
+    --btn-hover: #2b3b55;
+    --btn-hover-border: #475569;
+    --canvas-bg: #060a14;
+    --hud-bg: rgba(11, 17, 32, 0.85);
+    --card-shadow: none;
+    --pill-local-fg: #4ade80;
+    --pill-local-border: #166534;
+    --pill-local-bg: #052e16;
+    --pill-cloud-fg: #38bdf8;
+    --pill-cloud-border: #075985;
+    --pill-cloud-bg: #082f49;
+    --pill-warn-fg: #fbbf24;
+    --pill-warn-border: #854d0e;
+    --pill-warn-bg: #422006;
+    --banner-bg: #2b1d07;
+    --banner-border: #854d0e;
+    --banner-fg: #fde68a;
+    --tag-wall-bg: #450a0a;
+    --tag-wall-fg: #fca5a5;
+    --tag-nogo-bg: #431407;
+    --tag-nogo-fg: #fdba74;
+    --tag-nomop-bg: #082f49;
+    --tag-nomop-fg: #7dd3fc;
+    --tag-clean-bg: #052e16;
+    --tag-clean-fg: #86efac;
+    --toast-bg: #1e293b;
+    --toast-border: #475569;
+    --toast-fg: #ffffff;
+    --toast-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    --toast-err-bg: #450a0a;
+    --toast-err-border: #ef4444;
+    --toast-err-fg: #ffffff;
+    --toast-ok-bg: #052e16;
+    --toast-ok-border: #22c55e;
+    --toast-ok-fg: #ffffff;
   }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #f8fafc;
+      --panel: #ffffff;
+      --panel-2: #f1f5f9;
+      --toolbar-bg: #f1f5f9;
+      --border: #e2e8f0;
+      --divider: #e2e8f0;
+      --heading: #0f172a;
+      --text: #1e293b;
+      --muted: #64748b;
+      --accent: #0284c7;
+      --btn-hover: #e2e8f0;
+      --btn-hover-border: #cbd5e1;
+      --canvas-bg: #f1f5f9;
+      --hud-bg: rgba(255, 255, 255, 0.92);
+      --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --pill-local-fg: #15803d;
+      --pill-local-border: #86efac;
+      --pill-local-bg: #dcfce7;
+      --pill-cloud-fg: #0369a1;
+      --pill-cloud-border: #7dd3fc;
+      --pill-cloud-bg: #e0f2fe;
+      --pill-warn-fg: #b45309;
+      --pill-warn-border: #fcd34d;
+      --pill-warn-bg: #fef3c7;
+      --banner-bg: #fffbeb;
+      --banner-border: #f59e0b;
+      --banner-fg: #92400e;
+      --tag-wall-bg: #fee2e2;
+      --tag-wall-fg: #b91c1c;
+      --tag-nogo-bg: #ffedd5;
+      --tag-nogo-fg: #c2410c;
+      --tag-nomop-bg: #e0f2fe;
+      --tag-nomop-fg: #0369a1;
+      --tag-clean-bg: #dcfce7;
+      --tag-clean-fg: #15803d;
+      --toast-bg: #ffffff;
+      --toast-border: #cbd5e1;
+      --toast-fg: #0f172a;
+      --toast-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+      --toast-err-bg: #fef2f2;
+      --toast-err-border: #ef4444;
+      --toast-err-fg: #991b1b;
+      --toast-ok-bg: #f0fdf4;
+      --toast-ok-border: #22c55e;
+      --toast-ok-fg: #166534;
+    }
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f8fafc;
+    --panel: #ffffff;
+    --panel-2: #f1f5f9;
+    --toolbar-bg: #f1f5f9;
+    --border: #e2e8f0;
+    --divider: #e2e8f0;
+    --heading: #0f172a;
+    --text: #1e293b;
+    --muted: #64748b;
+    --accent: #0284c7;
+    --btn-hover: #e2e8f0;
+    --btn-hover-border: #cbd5e1;
+    --canvas-bg: #f1f5f9;
+    --hud-bg: rgba(255, 255, 255, 0.92);
+    --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --pill-local-fg: #15803d;
+    --pill-local-border: #86efac;
+    --pill-local-bg: #dcfce7;
+    --pill-cloud-fg: #0369a1;
+    --pill-cloud-border: #7dd3fc;
+    --pill-cloud-bg: #e0f2fe;
+    --pill-warn-fg: #b45309;
+    --pill-warn-border: #fcd34d;
+    --pill-warn-bg: #fef3c7;
+    --banner-bg: #fffbeb;
+    --banner-border: #f59e0b;
+    --banner-fg: #92400e;
+    --tag-wall-bg: #fee2e2;
+    --tag-wall-fg: #b91c1c;
+    --tag-nogo-bg: #ffedd5;
+    --tag-nogo-fg: #c2410c;
+    --tag-nomop-bg: #e0f2fe;
+    --tag-nomop-fg: #0369a1;
+    --tag-clean-bg: #dcfce7;
+    --tag-clean-fg: #15803d;
+    --toast-bg: #ffffff;
+    --toast-border: #cbd5e1;
+    --toast-fg: #0f172a;
+    --toast-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+    --toast-err-bg: #fef2f2;
+    --toast-err-border: #ef4444;
+    --toast-err-fg: #991b1b;
+    --toast-ok-bg: #f0fdf4;
+    --toast-ok-border: #22c55e;
+    --toast-ok-fg: #166534;
+  }
+
   * { box-sizing: border-box; }
   body {
     margin: 0;
@@ -28,6 +181,7 @@ export function renderWebUiHtml(): string {
     color: var(--text);
     font-size: 13px;
     line-height: 1.4;
+    transition: background-color 0.15s, color 0.15s;
   }
   header {
     display: flex;
@@ -45,7 +199,7 @@ export function renderWebUiHtml(): string {
     font-weight: 700;
     font-size: 15px;
     letter-spacing: 0.2px;
-    color: #fff;
+    color: var(--heading);
     margin-right: 6px;
   }
   select, input[type="number"], input[type="text"], input[type="time"] {
@@ -65,17 +219,45 @@ export function renderWebUiHtml(): string {
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    transition: background 0.12s, border-color 0.12s;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
-  button:hover { background: #2b3b55; border-color: #475569; }
+  button:hover { background: var(--btn-hover); border-color: var(--btn-hover-border); }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
-  button.primary:hover { background: #0369a1; }
+  button.primary:hover { background: #0369a1; border-color: #0284c7; }
   button.success { background: #15803d; border-color: #22c55e; color: #fff; }
-  button.success:hover { background: #166534; }
-  button.danger { background: #991b1b; border-color: #ef4444; color: #fff; }
-  button.danger:hover { background: #7f1d1d; }
+  button.success:hover { background: #166534; border-color: #15803d; }
+  button.danger { background: #b91c1c; border-color: #ef4444; color: #fff; }
+  button.danger:hover { background: #991b1b; border-color: #dc2626; }
   button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .theme-switch {
+    display: inline-flex;
+    align-items: center;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .theme-switch button {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    padding: 4px 8px;
+    font-size: 11px;
+    border-radius: 5px;
+  }
+  .theme-switch button:hover {
+    color: var(--text);
+    background: var(--panel-2);
+    border-color: transparent;
+  }
+  .theme-switch button.active {
+    background: var(--panel);
+    color: var(--heading);
+    border-color: var(--border);
+    box-shadow: var(--card-shadow);
+  }
   .pill {
     display: inline-flex;
     align-items: center;
@@ -87,9 +269,9 @@ export function renderWebUiHtml(): string {
     background: var(--panel-2);
     border: 1px solid var(--border);
   }
-  .pill.local { color: #4ade80; border-color: #166534; background: #052e16; }
-  .pill.cloud { color: #38bdf8; border-color: #075985; background: #082f49; }
-  .pill.warn { color: #fbbf24; border-color: #854d0e; background: #422006; }
+  .pill.local { color: var(--pill-local-fg); border-color: var(--pill-local-border); background: var(--pill-local-bg); }
+  .pill.cloud { color: var(--pill-cloud-fg); border-color: var(--pill-cloud-border); background: var(--pill-cloud-bg); }
+  .pill.warn { color: var(--pill-warn-fg); border-color: var(--pill-warn-border); background: var(--pill-warn-bg); }
   .spacer { flex: 1; }
   .toolbar-row {
     display: flex;
@@ -97,7 +279,7 @@ export function renderWebUiHtml(): string {
     gap: 6px;
     align-items: center;
     padding: 8px 16px;
-    background: #0f172a;
+    background: var(--toolbar-bg);
     border-bottom: 1px solid var(--border);
   }
   .layout {
@@ -117,6 +299,7 @@ export function renderWebUiHtml(): string {
     border-radius: 10px;
     padding: 12px 14px;
     margin-bottom: 12px;
+    box-shadow: var(--card-shadow);
   }
   .card h2 {
     margin: 0 0 10px;
@@ -128,6 +311,7 @@ export function renderWebUiHtml(): string {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    flex-wrap: wrap;
   }
   .map-tools {
     display: flex;
@@ -138,7 +322,7 @@ export function renderWebUiHtml(): string {
   }
   .canvas-wrap {
     position: relative;
-    background: #060a14;
+    background: var(--canvas-bg);
     border: 1px solid var(--border);
     border-radius: 8px;
     overflow: hidden;
@@ -155,7 +339,7 @@ export function renderWebUiHtml(): string {
     position: absolute;
     left: 10px;
     bottom: 10px;
-    background: rgba(11, 17, 32, 0.85);
+    background: var(--hud-bg);
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 4px 8px;
@@ -179,10 +363,30 @@ export function renderWebUiHtml(): string {
     padding: 8px 10px;
     border-radius: 6px;
     font-size: 12px;
-    background: #2b1d07;
-    border: 1px solid #854d0e;
-    color: #fde68a;
+    background: var(--banner-bg);
+    border: 1px solid var(--banner-border);
+    color: var(--banner-fg);
     display: none;
+  }
+  .embed-panel {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--toolbar-bg);
+    border: 1px solid var(--border);
+    display: none;
+  }
+  .embed-panel.open { display: block; }
+  .embed-code {
+    width: 100%;
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
   }
   .border-list {
     margin-top: 10px;
@@ -208,10 +412,18 @@ export function renderWebUiHtml(): string {
     border-radius: 4px;
     text-transform: uppercase;
   }
-  .tag.wall { background: #450a0a; color: #fca5a5; }
-  .tag.nogo { background: #431407; color: #fdba74; }
-  .tag.nomop { background: #082f49; color: #7dd3fc; }
-  .tag.clean { background: #052e16; color: #86efac; }
+  .tag.wall { background: var(--tag-wall-bg); color: var(--tag-wall-fg); }
+  .tag.nogo { background: var(--tag-nogo-bg); color: var(--tag-nogo-fg); }
+  .tag.nomop { background: var(--tag-nomop-bg); color: var(--tag-nomop-fg); }
+  .tag.clean { background: var(--tag-clean-bg); color: var(--tag-clean-fg); }
+  .room-bar {
+    margin-top: 8px;
+    display: none;
+    padding: 8px 10px;
+    background: var(--toolbar-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
   .grid-2 {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -231,7 +443,7 @@ export function renderWebUiHtml(): string {
     align-items: center;
     justify-content: space-between;
     padding: 6px 0;
-    border-bottom: 1px solid rgba(38, 50, 72, 0.6);
+    border-bottom: 1px solid var(--divider);
   }
   .toggle-row:last-child { border-bottom: none; }
   .toggle-row small { color: var(--muted); display: block; font-size: 11px; }
@@ -251,10 +463,10 @@ export function renderWebUiHtml(): string {
     max-width: 400px;
     padding: 10px 14px;
     border-radius: 8px;
-    background: #1e293b;
-    border: 1px solid #475569;
-    color: #fff;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    background: var(--toast-bg);
+    border: 1px solid var(--toast-border);
+    color: var(--toast-fg);
+    box-shadow: var(--toast-shadow);
     opacity: 0;
     transform: translateY(10px);
     transition: opacity 0.2s, transform 0.2s;
@@ -262,8 +474,8 @@ export function renderWebUiHtml(): string {
     z-index: 50;
   }
   #toast.show { opacity: 1; transform: translateY(0); }
-  #toast.err { background: #450a0a; border-color: #ef4444; }
-  #toast.ok { background: #052e16; border-color: #22c55e; }
+  #toast.err { background: var(--toast-err-bg); border-color: var(--toast-err-border); color: var(--toast-err-fg); }
+  #toast.ok { background: var(--toast-ok-bg); border-color: var(--toast-ok-border); color: var(--toast-ok-fg); }
 </style>
 </head>
 <body>
@@ -277,6 +489,11 @@ export function renderWebUiHtml(): string {
   <span id="areaPill" class="pill">Area: —</span>
   <span id="mopPill" class="pill">Mop: —</span>
   <span class="spacer"></span>
+  <div class="theme-switch" role="group" aria-label="Theme">
+    <button type="button" data-theme-choice="system" title="Follow device theme">Auto</button>
+    <button type="button" data-theme-choice="light" title="White / light theme">Light</button>
+    <button type="button" data-theme-choice="dark" title="Dark theme">Dark</button>
+  </div>
   <button id="btnRefreshStatus">Refresh Status</button>
 </header>
 
@@ -299,13 +516,28 @@ export function renderWebUiHtml(): string {
       <h2>
         <span>Map, Robot Position &amp; Borders</span>
         <span class="row">
+          <button id="btnToggleEmbed" title="Get embeddable HTML map widget">Embed Widget</button>
           <button id="btnFetchMap" class="primary">Fetch Cloud Map &amp; Sync</button>
           <button id="btnUploadMap">Upload Map File</button>
           <input id="fileMapInput" type="file" accept=".map,.gz,.ppm,.pgm,.json,*" style="display:none" />
         </span>
       </h2>
 
-      <div class="map-tools">
+      <div id="embedPanel" class="embed-panel">
+        <div class="row" style="justify-content:space-between;">
+          <strong style="font-size:12px;">Embeddable Map Widget</strong>
+          <span class="row">
+            <button id="btnCopyEmbed" type="button">Copy iframe</button>
+            <button id="btnOpenWidget" type="button" class="primary">Open Widget</button>
+          </span>
+        </div>
+        <input id="embedCodeInput" class="embed-code" type="text" readonly />
+        <div style="margin-top:5px;font-size:11px;color:var(--muted);">
+          Query options: <span class="mono">?theme=system|light|dark&amp;bg=transparent&amp;labels=1|0&amp;track=1|0&amp;grid=1|0&amp;legend=1|0&amp;controls=1|0&amp;interactive=1|0&amp;poll=5</span>
+        </div>
+      </div>
+
+      <div class="map-tools" style="margin-top:8px;">
         <button class="tool-btn active" data-tool="pan">Pan / Inspect</button>
         <button class="tool-btn" data-tool="wall">Virtual Wall</button>
         <button class="tool-btn" data-tool="nogo">Forbidden Zone</button>
@@ -326,12 +558,12 @@ export function renderWebUiHtml(): string {
       <div id="cloudBanner" class="banner"></div>
 
       <div class="legend">
-        <span><i class="dot" style="background:#38bdf8;border-radius:50%"></i>Robot Position</span>
-        <span><i class="dot" style="background:#22c55e;border-radius:50%"></i>Charger Dock</span>
+        <span><i class="dot" style="background:#0284c7;border-radius:50%"></i>Robot Position</span>
+        <span><i class="dot" style="background:#16a34a;border-radius:50%"></i>Charger Dock</span>
         <span><i class="dot" style="background:#ef4444"></i>Virtual Wall (0x10)</span>
         <span><i class="dot" style="background:#f97316"></i>Forbidden Zone (0x11)</span>
         <span><i class="dot" style="background:#0ea5e9"></i>Mop-Forbidden (0x1D)</span>
-        <span><i class="dot" style="background:#4ade80"></i>Zone Clean (0x0F)</span>
+        <span><i class="dot" style="background:#22c55e"></i>Zone Clean (0x0F)</span>
       </div>
 
       <div class="row" style="margin-top:10px;">
@@ -349,7 +581,7 @@ export function renderWebUiHtml(): string {
         <button id="btnRunZoneClean" class="success">Clean Drawn Zones</button>
       </div>
 
-      <div id="roomCleanBar" class="row" style="margin-top:8px;display:none;padding:8px 10px;background:#0f172a;border:1px solid var(--border);border-radius:6px;">
+      <div id="roomCleanBar" class="row room-bar">
         <span style="font-size:11px;color:var(--muted);font-weight:600;">ROOMS:</span>
         <span id="roomChecks" class="row"></span>
         <span class="spacer"></span>
@@ -512,9 +744,16 @@ export function renderWebUiHtml(): string {
 
 <div id="toast"></div>
 
+<script>${renderMapRendererScript()}</script>
 <script>
 (function () {
+  const THEME_KEY = 'midea2mqtt-theme';
+  const renderer = window.MideaMapRenderer;
+  const darkMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
   const state = {
+    themePref: 'system',
+    theme: 'light',
     devices: [],
     connectCloud: false,
     deviceId: null,
@@ -540,6 +779,30 @@ export function renderWebUiHtml(): string {
   const canvas = $('mapCanvas');
   const ctx = canvas.getContext('2d');
 
+  function resolveTheme(pref) {
+    if (pref === 'light' || pref === 'dark') return pref;
+    return darkMedia && darkMedia.matches ? 'dark' : 'light';
+  }
+
+  function applyTheme(pref, persist) {
+    const normalized = (pref === 'light' || pref === 'dark') ? pref : 'system';
+    state.themePref = normalized;
+    state.theme = resolveTheme(normalized);
+    document.documentElement.setAttribute('data-theme', state.theme);
+    document.documentElement.setAttribute('data-theme-pref', normalized);
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, normalized); } catch {}
+    }
+    document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-theme-choice') === normalized);
+    });
+    if (state.map) {
+      buildGridOffscreen();
+      drawMap();
+    }
+    updateEmbedSnippet();
+  }
+
   let toastTimer = null;
   function toast(msg, kind = '') {
     const el = $('toast');
@@ -561,57 +824,24 @@ export function renderWebUiHtml(): string {
     return data;
   }
 
-  function decodeBase64Bytes(b64) {
-    const bin = atob(b64 || '');
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+  function getWidgetUrl() {
+    const url = new URL('/widget', window.location.origin);
+    if (state.deviceId) url.searchParams.set('device', state.deviceId);
+    if (state.themePref !== 'system') url.searchParams.set('theme', state.themePref);
+    return url.toString();
+  }
+
+  function updateEmbedSnippet() {
+    const input = $('embedCodeInput');
+    if (!input) return;
+    const src = getWidgetUrl();
+    input.value = '<iframe src="' + src + '" width="100%" height="420" style="border:0;border-radius:10px;overflow:hidden;" loading="lazy"></iframe>';
   }
 
   function buildGridOffscreen() {
-    if (!state.map || !state.map.gridBase64) {
-      state.gridCanvas = null;
-      return;
-    }
-    const { width, height } = state.map;
-    const bytes = decodeBase64Bytes(state.map.gridBase64);
-    state.gridBytes = bytes;
-    const off = document.createElement('canvas');
-    off.width = width;
-    off.height = height;
-    const octx = off.getContext('2d');
-    const ROOM_PALETTE = [
-      [59, 130, 246],  // blue
-      [16, 185, 129],  // emerald
-      [245, 158, 11],  // amber
-      [168, 85, 247],  // purple
-      [6, 182, 212],   // cyan
-      [236, 72, 153],  // pink
-      [132, 204, 22],  // lime
-      [249, 115, 22],  // orange
-    ];
-    const img = octx.createImageData(width, height);
-    const d = img.data;
-    for (let i = 0; i < width * height; i++) {
-      const v = bytes[i] || 0;
-      const p = i * 4;
-      if (v === 2) {
-        d[p] = 226; d[p + 1] = 232; d[p + 2] = 240; d[p + 3] = 255; // wall
-      } else if (v === 1) {
-        d[p] = 30; d[p + 1] = 58; d[p + 2] = 95; d[p + 3] = 255; // free floor
-      } else if (v >= 11) {
-        const rgb = ROOM_PALETTE[(v - 11) % ROOM_PALETTE.length];
-        // Blend slightly with dark canvas so overlays & track pop cleanly
-        d[p] = Math.round(rgb[0] * 0.55 + 15);
-        d[p + 1] = Math.round(rgb[1] * 0.55 + 18);
-        d[p + 2] = Math.round(rgb[2] * 0.55 + 26);
-        d[p + 3] = 255;
-      } else {
-        d[p] = 10; d[p + 1] = 16; d[p + 2] = 30; d[p + 3] = 255; // unknown
-      }
-    }
-    octx.putImageData(img, 0, 0);
-    state.gridCanvas = off;
+    const built = renderer.buildGridCanvas(state.map, { theme: state.theme });
+    state.gridCanvas = built.canvas;
+    state.gridBytes = built.bytes;
   }
 
   function resizeCanvas() {
@@ -625,218 +855,37 @@ export function renderWebUiHtml(): string {
 
   function fitView() {
     const rect = canvas.parentElement.getBoundingClientRect();
-    const w = state.map ? state.map.width : 400;
-    const h = state.map ? state.map.height : 400;
-    const pad = 28;
-    const scale = Math.min((rect.width - pad * 2) / w, (rect.height - pad * 2) / h);
-    state.zoom = Math.max(0.25, Math.min(12, scale));
-    state.panX = (rect.width - w * state.zoom) / 2;
-    state.panY = (rect.height - h * state.zoom) / 2;
+    const fit = renderer.computeFitView(state.map, rect.width, rect.height, 28);
+    state.zoom = fit.zoom;
+    state.panX = fit.panX;
+    state.panY = fit.panY;
     drawMap();
   }
 
   function screenToMap(sx, sy) {
-    const m = state.map;
-    const ox = m ? (m.originX || 0) : 0;
-    const oy = m ? (m.originY || 0) : 0;
-    const h = m ? (m.height || 0) : 0;
-    const flipped = Boolean(m && m.yFlipped);
-    const ix = (sx - state.panX) / state.zoom;
-    const iy = (sy - state.panY) / state.zoom;
-    return {
-      x: Math.round(ox + ix),
-      y: Math.round(flipped ? (oy + h - 1 - iy) : (oy + iy)),
-    };
+    return renderer.screenToMap(state.map, state, sx, sy);
   }
 
-  function mapToScreen(wx, wy) {
-    const m = state.map;
-    const ox = m ? (m.originX || 0) : 0;
-    const oy = m ? (m.originY || 0) : 0;
-    const h = m ? (m.height || 0) : 0;
-    const flipped = Boolean(m && m.yFlipped);
-    const ix = wx - ox;
-    const iy = flipped ? (oy + h - 1 - wy) : (wy - oy);
-    return {
-      x: state.panX + ix * state.zoom,
-      y: state.panY + iy * state.zoom,
-    };
-  }
-
-  function drawZoneRect(z, stroke, fill, label) {
-    const x1 = Math.min(z.x1, z.x2), y1 = Math.min(z.y1, z.y2);
-    const x2 = Math.max(z.x1, z.x2), y2 = Math.max(z.y1, z.y2);
-    const p1 = mapToScreen(x1, y1);
-    const p2 = mapToScreen(x2, y2);
-    const leftX = Math.min(p1.x, p2.x);
-    const topY = Math.min(p1.y, p2.y);
-    const rw = Math.max(2, Math.abs(p2.x - p1.x));
-    const rh = Math.max(2, Math.abs(p2.y - p1.y));
-    ctx.save();
-    ctx.fillStyle = fill;
-    ctx.fillRect(leftX, topY, rw, rh);
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(leftX, topY, rw, rh);
-    ctx.fillStyle = stroke;
-    ctx.font = 'bold 11px sans-serif';
-    ctx.fillText(label, leftX + 4, topY + 13);
-    ctx.restore();
-  }
+  const DOCKED_STATUSES = new Set([
+    'charging_on_dock',
+    'charge_finish',
+    'sleep_in_station',
+    'dusting',
+    're_dusting',
+  ]);
 
   function drawMap() {
     const rect = canvas.parentElement.getBoundingClientRect();
-    ctx.clearRect(0, 0, rect.width, rect.height);
-    const w = state.map ? state.map.width : 400;
-    const h = state.map ? state.map.height : 400;
-
-    // Occupancy / room image
-    if (state.gridCanvas) {
-      ctx.save();
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(state.gridCanvas, state.panX, state.panY, w * state.zoom, h * state.zoom);
-      ctx.restore();
-    }
-
-    // 1-meter (20px @ 50mm) subtle coordinate grid
-    ctx.save();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
-    ctx.lineWidth = 1;
-    const step = 20;
-    for (let gx = 0; gx <= w; gx += step) {
-      const sx = state.panX + gx * state.zoom;
-      ctx.beginPath(); ctx.moveTo(sx, state.panY); ctx.lineTo(sx, state.panY + h * state.zoom); ctx.stroke();
-    }
-    for (let gy = 0; gy <= h; gy += step) {
-      const sy = state.panY + gy * state.zoom;
-      ctx.beginPath(); ctx.moveTo(state.panX, sy); ctx.lineTo(state.panX + w * state.zoom, sy); ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-    ctx.strokeRect(state.panX, state.panY, w * state.zoom, h * state.zoom);
-    ctx.restore();
-
-    if (!state.map) return;
-
-    // Room labels
-    if (Array.isArray(state.map.rooms) && state.map.rooms.length) {
-      ctx.save();
-      ctx.font = 'bold 12px sans-serif';
-      ctx.textAlign = 'center';
-      state.map.rooms.forEach((rm) => {
-        if (!rm.center) return;
-        const c = mapToScreen(rm.center.x, rm.center.y);
-        const txt = rm.name ? ('Room ' + rm.id + ' (' + rm.name + ')') : ('Room ' + rm.id);
-        const tw = ctx.measureText(txt).width + 10;
-        ctx.fillStyle = 'rgba(11, 17, 32, 0.72)';
-        ctx.fillRect(c.x - tw / 2, c.y - 10, tw, 18);
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillText(txt, c.x, c.y + 3);
-      });
-      ctx.restore();
-    }
-
-    // Cleaning track (type 20 = cleaning white/cyan, type 10 = transit subtle)
-    if (Array.isArray(state.map.track) && state.map.track.length > 1) {
-      ctx.save();
-      ctx.lineWidth = 1.4;
-      for (let i = 1; i < state.map.track.length; i++) {
-        const a = state.map.track[i - 1];
-        const b = state.map.track[i];
-        if (Math.abs(b.x - a.x) > 25 || Math.abs(b.y - a.y) > 25) continue;
-        const sa = mapToScreen(a.x, a.y);
-        const sb = mapToScreen(b.x, b.y);
-        ctx.strokeStyle = b.type === 10 ? 'rgba(203, 213, 225, 0.35)' : 'rgba(248, 250, 252, 0.72)';
-        ctx.beginPath();
-        ctx.moveTo(sa.x, sa.y);
-        ctx.lineTo(sb.x, sb.y);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // Borders
-    const borders = state.map.borders || { virtual_walls: [], forbidden_zones: [], mop_forbidden_zones: [] };
-    (borders.forbidden_zones || []).forEach((z, idx) => {
-      drawZoneRect(z, '#f97316', 'rgba(249, 115, 22, 0.22)', 'No-Go #' + (z.id || idx + 1));
+    const ws = state.status && state.status.work_status;
+    const robotActive = Boolean(ws && !DOCKED_STATUSES.has(ws));
+    renderer.drawMapScene(ctx, rect, state.map, state.gridCanvas, state, {
+      theme: state.theme,
+      cleanZones: state.cleanZones,
+      robotActive,
+      dragPreview: state.dragging && state.tool !== 'pan'
+        ? { tool: state.tool, start: state.dragStart, cur: state.dragCur }
+        : null,
     });
-    (borders.mop_forbidden_zones || []).forEach((z, idx) => {
-      drawZoneRect(z, '#38bdf8', 'rgba(56, 189, 248, 0.20)', 'No-Mop #' + (z.id || idx + 1));
-    });
-    (borders.virtual_walls || []).forEach((wall, idx) => {
-      const p1 = mapToScreen(wall.x1, wall.y1);
-      const p2 = mapToScreen(wall.x2, wall.y2);
-      ctx.save();
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([7, 4]);
-      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath(); ctx.arc(p1.x, p1.y, 4, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(p2.x, p2.y, 4, 0, Math.PI * 2); ctx.fill();
-      ctx.font = 'bold 11px sans-serif';
-      ctx.fillText('Wall #' + (wall.id || idx + 1), (p1.x + p2.x) / 2 + 5, (p1.y + p2.y) / 2 - 5);
-      ctx.restore();
-    });
-
-    // Clean zones
-    state.cleanZones.forEach((z, idx) => {
-      drawZoneRect(z, '#4ade80', 'rgba(34, 197, 94, 0.22)', 'Clean #' + (idx + 1));
-    });
-
-    // Charger Dock
-    if (state.map.dock) {
-      const ds = mapToScreen(state.map.dock.x, state.map.dock.y);
-      ctx.save();
-      ctx.fillStyle = '#15803d';
-      ctx.strokeStyle = '#4ade80';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(ds.x, ds.y, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#fff';
-      ctx.font = 'bold 10px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('D', ds.x, ds.y + 3.5);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#86efac';
-      ctx.fillText('Dock (' + state.map.dock.x + ',' + state.map.dock.y + ')', ds.x + 11, ds.y + 4);
-      ctx.restore();
-    }
-
-    // Robot current position
-    if (state.map.robot) {
-      const rs = mapToScreen(state.map.robot.x, state.map.robot.y);
-      ctx.save();
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-      ctx.beginPath(); ctx.arc(rs.x, rs.y, 16, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#0284c7';
-      ctx.strokeStyle = '#e0f2fe';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(rs.x, rs.y, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#e0f2fe';
-      ctx.font = 'bold 11px sans-serif';
-      const suffix = state.map.robot.estimated ? ' (docked)' : '';
-      ctx.fillText('Robot (' + state.map.robot.x + ',' + state.map.robot.y + ')' + suffix, rs.x + 13, rs.y - 8);
-      ctx.restore();
-    }
-
-    // Active drag preview
-    if (state.dragging && state.dragStart && state.dragCur && state.tool !== 'pan') {
-      const a = state.dragStart, b = state.dragCur;
-      if (state.tool === 'wall') {
-        const p1 = mapToScreen(a.x, a.y), p2 = mapToScreen(b.x, b.y);
-        ctx.save();
-        ctx.strokeStyle = '#fca5a5';
-        ctx.lineWidth = 3;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
-        ctx.restore();
-      } else if (state.tool === 'nogo' || state.tool === 'nomop' || state.tool === 'clean') {
-        const color = state.tool === 'nogo' ? '#f97316' : state.tool === 'nomop' ? '#38bdf8' : '#4ade80';
-        const fill = state.tool === 'nogo' ? 'rgba(249,115,22,0.28)' : state.tool === 'nomop' ? 'rgba(56,189,248,0.28)' : 'rgba(34,197,94,0.28)';
-        drawZoneRect({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }, color, fill, 'Drawing...');
-      }
-    }
-
     updateHud();
   }
 
@@ -979,14 +1028,6 @@ export function renderWebUiHtml(): string {
     fitView();
   }
 
-  const DOCKED_STATUSES = new Set([
-    'charging_on_dock',
-    'charge_finish',
-    'sleep_in_station',
-    'dusting',
-    're_dusting',
-  ]);
-
   function updatePositionPolling() {
     if (state.posTimer) {
       clearInterval(state.posTimer);
@@ -1016,6 +1057,7 @@ export function renderWebUiHtml(): string {
   async function loadDeviceData(id) {
     if (!id) return;
     state.deviceId = id;
+    updateEmbedSnippet();
     try {
       const [status, map] = await Promise.all([
         api('/api/devices/' + encodeURIComponent(id) + '/status'),
@@ -1058,6 +1100,49 @@ export function renderWebUiHtml(): string {
       toast('Failed loading devices: ' + err.message, 'err');
     }
   }
+
+  // ---- Theme switcher ----
+  document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.getAttribute('data-theme-choice'), true);
+    });
+  });
+
+  if (darkMedia) {
+    const onSystemThemeChange = () => {
+      if (state.themePref === 'system') {
+        applyTheme('system', false);
+      }
+    };
+    if (typeof darkMedia.addEventListener === 'function') {
+      darkMedia.addEventListener('change', onSystemThemeChange);
+    } else if (typeof darkMedia.addListener === 'function') {
+      darkMedia.addListener(onSystemThemeChange);
+    }
+  }
+
+  // ---- Embed panel ----
+  $('btnToggleEmbed').onclick = () => {
+    updateEmbedSnippet();
+    $('embedPanel').classList.toggle('open');
+  };
+  $('btnOpenWidget').onclick = () => {
+    window.open(getWidgetUrl(), '_blank', 'noopener');
+  };
+  $('btnCopyEmbed').onclick = async () => {
+    const code = $('embedCodeInput').value;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(code);
+      } else {
+        $('embedCodeInput').select();
+        document.execCommand('copy');
+      }
+      toast('Embed iframe HTML copied to clipboard', 'ok');
+    } catch (err) {
+      toast('Copy failed: ' + err.message, 'err');
+    }
+  };
 
   // ---- Canvas mouse interactions ----
   canvas.addEventListener('mousedown', (e) => {
@@ -1425,6 +1510,11 @@ export function renderWebUiHtml(): string {
       toast(err.message, 'err');
     }
   };
+
+  // Initialize theme (defaults to device/system theme)
+  let savedPref = 'system';
+  try { savedPref = localStorage.getItem(THEME_KEY) || 'system'; } catch {}
+  applyTheme(savedPref, false);
 
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
